@@ -1,0 +1,401 @@
+Distributed Reservation System - Viva Notes
+===========================================
+
+Project One-Line Summary
+------------------------
+This is a distributed, TCP-based, SSL/TLS-secured seat reservation system where multiple concurrent clients can book/cancel/view seats without double booking, using lock-based concurrency control and persistent storage.
+
+
+1) High-Level Architecture
+--------------------------
+- Server (`server.py`) listens on TCP port 5000 and wraps socket communication with SSL/TLS.
+- Clients (`client.py`, `web_app.py`, and `stress_test.py`) connect securely and send text commands.
+- Business logic (`reservation_manager.py`) handles booking, cancel, status, validation, locking, save/load, and logging.
+- Persistence:
+  - `seats.json`: current seat state.
+  - `transactions.log`: audit trail of operations.
+
+Flow:
+Client -> TCP connect -> TLS handshake -> name handshake -> command/response protocol -> manager lock-protected operation -> persistence/logging -> response.
+
+
+2) File-by-File Explanation (What + How)
+-----------------------------------------
+
+`server.py`
+- What it does:
+  - Main threaded server for all reservation operations.
+  - Accepts multiple clients concurrently.
+  - Parses commands and routes to reservation manager.
+- How it works:
+  - Creates SSL context (`ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)`).
+  - Loads cert/key (`cert.pem`, `key.pem`).
+  - Binds `0.0.0.0:5000`, listens up to `MAX_CLIENTS`.
+  - For each accepted connection, starts a new thread with `ClientHandler.handle_connection()`.
+  - Client handshake:
+    1) send "Enter your name:"
+    2) read name
+    3) send welcome banner
+  - Command dispatch:
+    - BOOK, CANCEL, VIEW, STATUS, MYBOOKINGS, AVAILABLE, STATS, HELP, EXIT.
+  - Timeout support via `TIMEOUT` and `settimeout`.
+  - Graceful shutdown via `signal_handler` on SIGINT/SIGTERM.
+
+Important functions/classes:
+- `ClientHandler`:
+  - `parse_command(data)`: validates/splits command.
+  - `handle_book`, `handle_cancel`, `handle_status`, `handle_view`, etc.
+  - `handle_connection()`: full session lifecycle.
+- `start_server()`: bootstraps SSL socket server and accept loop.
+- `signal_handler(...)`: closes active connections and exits cleanly.
+
+
+`reservation_manager.py`
+- What it does:
+  - Core transaction-safe seat management (single source of truth).
+- How it works:
+  - Uses `threading.RLock()` for synchronization.
+  - Seat structure is a dictionary:
+    - key: seat id string ("1"..."20")
+    - value: either `None` (free) or metadata dict (`client_id`, `client_name`, `timestamp`, `client_addr`, `transaction_id`)
+  - On startup: loads from `seats.json` (or initializes 20 seats).
+  - On every state change: writes to disk and appends transaction log.
+
+Important functions:
+- `_load_from_disk()`: loads persisted state.
+- `_save_to_disk()`: writes `seats.json`.
+- `_log_transaction(...)`: appends log entries with timestamp and operation.
+- `book(seat_id, client_id, client_name, client_addr)`:
+  - lock acquired
+  - validates seat
+  - checks availability
+  - writes booking atomically
+  - saves + logs
+- `cancel(seat_id, client_id, client_name)`:
+  - lock acquired
+  - validates ownership (`client_id` must match booked owner)
+  - clears booking atomically
+  - saves + logs
+- `view(detailed=False)`, `status(seat_id)`, `my_bookings(client_id)`, `get_available_seats()`, `get_statistics()`.
+
+Viva point:
+- Double booking is prevented because availability check + write happen inside the same lock-protected critical section.
+
+
+`client.py`
+- What it does:
+  - Command-line interactive client.
+- How it works:
+  - Builds TLS client socket (`ssl._create_unverified_context()`).
+  - Performs name handshake.
+  - Shows menu and sends command strings.
+  - Prints server response.
+
+Important functions:
+- `connect()`: establishes secure connection and handshake.
+- `send_command(command)`: sends one command.
+- `receive_response()`: reads server reply.
+- `run()`: main input loop.
+- `disconnect()`: closes sockets.
+
+
+`stress_test.py`
+- What it does:
+  - Automated concurrency and load test suite.
+- How it works:
+  - Creates many concurrent simulated clients (`threading.Thread`).
+  - Each test verifies correctness under race/load.
+- Tests included:
+  1) `test_double_booking_prevention()`:
+     - many clients try to book same seat; expects exactly one success.
+  2) `test_high_load()`:
+     - 50 clients, random operations, connectivity and throughput behavior.
+  3) `test_concurrent_cancel()`:
+     - owner and non-owners cancel concurrently; only owner should succeed.
+  4) `test_booking_race_condition()`:
+     - rapid booking across all seats; checks no seat gets >1 success.
+- `run_all_tests()` prints suite summary and pass/fail.
+
+Important helper:
+- `StressTestClient` class:
+  - `connect()`, `send_command()`, `recv_until_newline()`, `close()`.
+
+
+`web_app.py`
+- What it does:
+  - Flask web interface to send reservation commands.
+- How it works:
+  - Route `/` renders `templates/index.html`.
+  - On form submit, sends backend command through TLS socket (`send_command`).
+  - Route `/stress` runs `stress_test.py` via subprocess and prints output.
+
+Important functions:
+- `send_command(command, name=None)`: web-to-server command bridge.
+- `index()`: main web page handler.
+- `stress()`: stress-test trigger endpoint.
+
+
+`generate_cert.py`
+- What it does:
+  - Creates self-signed TLS certificate and private key.
+- How it works:
+  - Checks `openssl` availability.
+  - Runs `openssl req -new -x509 ...` with subject details.
+  - Produces `cert.pem` and `key.pem`.
+
+Important function:
+- `generate_certificates()`.
+
+
+`setup.py`
+- What it does:
+  - Interactive setup/utility script for first-time usage.
+- How it works:
+  - Menu-driven options:
+    - complete setup
+    - cert generation
+    - start server/client
+    - run tests
+    - show connection info
+  - Performs environment checks (Python, OpenSSL).
+
+Important functions:
+- `check_python_version()`, `check_openssl()`, `generate_certificates()`.
+- `show_connection_info()`, `complete_setup()`.
+- `start_server()`, `start_client()`, `run_tests()`, `main()`.
+
+
+`README.md`
+- Full project documentation:
+  - features, architecture, commands, testing, troubleshooting, config.
+- Useful viva support for explaining design decisions.
+
+
+`QUICKREF.md`
+- Shortcut guide for commands, setup steps, and common troubleshooting.
+- Good for rapid revision before viva.
+
+
+`IMPROVEMENTS.md`
+- Compares old vs enhanced system.
+- Highlights concurrency, persistence, and reliability improvements.
+
+
+`templates/index.html`
+- Front-end web template:
+  - name input, seat buttons, action buttons, cancel input.
+  - triggers commands like `BOOK i`, `VIEW`, `AVAILABLE`, `STATS`, `CANCEL x`.
+
+
+`static/style.css`
+- Styling for the web UI (layout, buttons, grid, output panel).
+
+
+`seats.json`
+- Persistent seat state file.
+- `null` => available, object => booked with metadata.
+- Server reads this on startup and updates after bookings/cancellations.
+
+
+`transactions.log`
+- Append-only audit log of operations.
+- Helps debugging and provides traceability.
+
+
+`cert.pem`
+- Public certificate used by server for TLS identity during handshake.
+
+
+`key.pem`
+- Private key matching certificate.
+- Must remain secret on server side.
+
+
+`requirements.txt`
+- Notes that project uses mostly Python standard library.
+- Optional dev tools listed as comments.
+
+
+`package-lock.json`
+- Minimal npm lock artifact; not used by core Python backend logic.
+
+
+3) Command Protocol (Viva-Friendly)
+-----------------------------------
+Request format:
+- `<COMMAND> [ARGUMENTS]`
+
+Common commands:
+- `BOOK <seat>`
+- `CANCEL <seat>`
+- `VIEW`
+- `VIEW DETAILED`
+- `STATUS <seat>`
+- `MYBOOKINGS`
+- `AVAILABLE`
+- `STATS`
+- `HELP`
+- `EXIT`
+
+Response style:
+- Success prefix: `SUCCESS: ...`
+- Error prefix: `ERROR: ...`
+- Multi-line text for data-heavy commands.
+
+
+4) Concurrency Control (Very Important Viva Topic)
+--------------------------------------------------
+Goal:
+- Prevent race conditions and double booking under concurrent access.
+
+Mechanism:
+- Global shared seat state is protected by `RLock`.
+- Critical operations (`book`, `cancel`, status-modifying functions) run inside lock.
+- Booking uses atomic check-then-write inside same lock scope.
+- Transaction counter and timestamps aid ordering and audit.
+
+Why this works:
+- If 20 threads try booking same seat, only one enters first and books.
+- Remaining threads observe seat already booked and fail safely.
+
+
+5) TCP Concepts (Viva Notes)
+----------------------------
+TCP (Transmission Control Protocol):
+- Connection-oriented, reliable, byte-stream protocol.
+- Guarantees:
+  - in-order delivery
+  - retransmission on loss
+  - error detection
+  - flow control and congestion control
+- In this project:
+  - Server socket binds/listens on port 5000.
+  - Clients connect to server and exchange command bytes.
+  - App-level protocol is text commands over TCP stream.
+
+Why TCP here:
+- Reservation system needs correctness and reliability; dropped/reordered messages could break consistency.
+
+
+6) SSL/TLS Concepts (Viva Notes)
+--------------------------------
+SSL/TLS purpose:
+- Adds security over TCP:
+  - Confidentiality (encryption)
+  - Integrity (tamper detection)
+  - Authentication (server identity via certificate)
+
+Handshake (simplified):
+1) Client connects to server TCP socket.
+2) TLS handshake negotiates cipher suite and keys.
+3) Server sends certificate (`cert.pem`).
+4) Shared session keys established.
+5) Encrypted application data starts.
+
+In this project:
+- Server uses `ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)` + `load_cert_chain`.
+- Client wraps socket with SSL context.
+- Current client uses unverified context in places (fine for lab/demo, not production).
+
+Production note:
+- Use CA-signed certs and enable strict certificate verification on client.
+
+
+7) Throughput and Latency (Viva Notes)
+--------------------------------------
+Throughput:
+- Amount of work completed per unit time.
+- Here: operations per second (ops/s) during stress tests.
+- Example from tests: `total_operations / total_time`.
+
+Latency:
+- Time taken for one request-response cycle.
+- Here: how long one command (e.g., BOOK) takes from send to receive.
+
+Difference:
+- Throughput = system capacity.
+- Latency = per-request delay.
+
+Trade-off:
+- Under higher concurrency, throughput may increase until saturation.
+- After saturation, latency increases sharply and throughput can flatten/drop.
+
+What affects both in this project:
+- Lock contention in `reservation_manager`.
+- Thread scheduling and CPU.
+- Disk I/O (`seats.json` save and log append).
+- Network conditions.
+- TLS overhead (handshake + encryption/decryption).
+
+How to discuss optimization:
+- Keep critical section minimal.
+- Batch or optimize disk writes.
+- Use persistent DB for high scale.
+- Reuse long-lived TLS connections where possible.
+
+
+8) Viva-Ready Important Functions Checklist
+--------------------------------------------
+Server side:
+- `start_server()` in `server.py`
+- `ClientHandler.handle_connection()` in `server.py`
+- `signal_handler(...)` in `server.py`
+
+Core logic:
+- `book(...)`, `cancel(...)` in `reservation_manager.py`
+- `_load_from_disk()`, `_save_to_disk()`, `_log_transaction(...)`
+- `get_available_seats()`, `get_statistics()`
+
+Testing:
+- `test_double_booking_prevention()`
+- `test_high_load()`
+- `test_concurrent_cancel()`
+- `test_booking_race_condition()`
+- `run_all_tests()`
+
+
+9) Typical Viva Questions + Short Answers
+-----------------------------------------
+Q: How do you prevent double booking?
+A: Booking check + update runs atomically inside a lock (`RLock`) in `ReservationManager.book()`.
+
+Q: Why use TCP and not UDP?
+A: Reservation transactions require reliable and ordered delivery, which TCP guarantees.
+
+Q: Why use SSL/TLS on top of TCP?
+A: TCP gives reliability, TLS gives confidentiality, integrity, and server authentication.
+
+Q: How is fault tolerance handled?
+A: State is persisted to `seats.json`; operations are logged in `transactions.log`; server supports graceful shutdown.
+
+Q: How do you validate concurrency correctness?
+A: Stress tests simulate many concurrent clients and explicitly check for exactly one success in double-book scenarios.
+
+
+10) Quick Demo Script for Viva
+------------------------------
+1. Start server:
+   - `python server.py`
+2. Start client:
+   - `python client.py`
+3. Run commands:
+   - `AVAILABLE`
+   - `BOOK 5`
+   - `STATUS 5`
+   - `MYBOOKINGS`
+4. Open second client and try:
+   - `BOOK 5` (should fail)
+5. Run stress test:
+   - `python stress_test.py`
+6. Show persistence:
+   - restart server and show seat status remains in `seats.json`.
+
+
+End Note
+--------
+For viva, focus on:
+1) lock-based atomicity,
+2) TCP + TLS layering,
+3) persistence and audit logging,
+4) stress-test evidence for correctness.
+

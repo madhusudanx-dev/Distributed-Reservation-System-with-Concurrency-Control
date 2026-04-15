@@ -1,0 +1,26 @@
+# Distributed Reservation System - Requirements
+# Python 3.7+ required
+
+# Standard library only - no external dependencies needed!
+# All modules used are part of Python standard library:
+# - socket
+# - ssl
+# - threading
+# - json
+# - uuid
+# - time
+# - datetime
+# - typing
+# - collections
+# - signal
+# - sys
+# - os
+
+# For development/testing (optional):
+# pytest>=7.0.0  # For unit testing
+# black>=22.0.0  # For code formatting
+# pylint>=2.0.0  # For code linting
+
+# Note: This project is intentionally designed to work with
+# only Python standard library to ensure maximum portability
+# and minimal setup requirements.

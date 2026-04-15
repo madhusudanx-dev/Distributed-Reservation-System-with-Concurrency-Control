@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>Seat Booking</title>
+    <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+
+<div class="container">
+    <h1>Distributed Reservation System</h1>
+
+    <form method="POST">
+        <input type="text" name="name" placeholder="Enter your name" required>
+
+        <h3>Select a Seat</h3>
+
+        <div class="grid">
+            {% for i in range(1,11) %}
+                <button name="command" value="BOOK {{i}}" class="seat">
+                    {{i}}
+                </button>
+            {% endfor %}
+        </div>
+
+        <h3>Actions</h3>
+        <button name="command" value="VIEW">VIEW</button>
+        <button name="command" value="VIEW DETAILED">VIEW DETAILED</button>
+        <button name="command" value="AVAILABLE">AVAILABLE</button>
+        <button name="command" value="STATS">STATS</button>
+
+        <h3>Cancel Seat</h3>
+        <input type="text" name="seat" placeholder="Seat number for cancel">
+
+        <button type="submit" onclick="setCancel()">CANCEL</button>
+
+        <script>
+        function setCancel() {
+            const seat = document.querySelector('input[name="seat"]').value;
+            const form = document.querySelector('form');
+            const hidden = document.createElement("input");
+            hidden.type = "hidden";
+            hidden.name = "command";
+            hidden.value = "CANCEL " + seat;
+            form.appendChild(hidden);
+        }
+        </script>
+
+    </form>
+
+    <div class="output">
+        <pre>{{ result }}</pre>
+    </div>
+
+    <div class="stress">
+        <h3>⚡ Stress Test</h3>
+        <a href="/stress"><button>Run Stress Test</button></a>
+    </div>
+</div>
+
+</body>
+</html>
